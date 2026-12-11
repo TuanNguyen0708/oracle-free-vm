@@ -1,0 +1,6 @@
+# personal keys, never commit
+ssh_key_from_console.pub
+*.pub
+*.key
+*.pem
+__pycache__/
