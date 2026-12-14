@@ -4,3 +4,5 @@ ssh_key_from_console.pub
 *.key
 *.pem
 __pycache__/
+.env
+.venv/

@@ -112,6 +112,60 @@ Có thể phải chờ vài giờ, thậm chí vài ngày, mới có capacity, n
 RUNNING. SSH: ssh ubuntu@<public-ip>
 ```
 
+## 5. Chạy trên VPS bằng pm2 + báo Telegram
+
+Trên VPS, code nằm ở `/var/www/oci-free-vm` (cùng chỗ với các dự án khác). pm2 dùng bản cài qua nvm (node v22).
+
+### Telegram
+
+1. Chat với [@BotFather](https://t.me/BotFather), gõ `/newbot` để tạo bot và lấy **token**.
+2. Nhắn một tin bất kỳ cho bot, rồi mở `https://api.telegram.org/bot<token>/getUpdates` để lấy `chat.id`.
+3. Copy `.env.example` thành `.env` (cạnh `create_vm.py`) và điền vào:
+
+```ini
+TELEGRAM_BOT_TOKEN=123456:ABC-your-bot-token
+TELEGRAM_CHAT_ID=123456789
+```
+
+Nếu thiếu hai biến này, script vẫn chạy nhưng không gửi tin. Có thể đặt thêm `OCPUS`, `MEMORY_GB`, `INTERVAL`, `VM_NAME` trong `.env` (xem mục 4).
+
+Telegram nhận tin khi: script bắt đầu chạy, lần thử đầu tiên rồi khoảng mỗi giờ một lần (mỗi 60 lần thử), tạo được VM (kèm IP), đã có sẵn A1, hết hạn mức Free, hoặc script bị lỗi. Lỗi thiếu `.pem` hoặc config sai chỉ hiện trong `pm2 logs`, không gửi qua Telegram.
+
+### Cài đặt lần đầu (đã làm sẵn trên VPS)
+
+```bash
+cd /var/www/oci-free-vm
+python3 -m venv .venv && .venv/bin/pip install oci
+cp .env.example .env && chmod 600 .env    # rồi điền token
+# public key cho VM mới: ssh_key_from_console.pub (xem mục 3)
+# /root/.oci/config với key_file=/root/.oci/oci_api_key.pem (xem mục 2)
+```
+
+### Chạy
+
+Đặt API key vào đường dẫn `key_file` trong `/root/.oci/config`. Nếu `.pem` thuộc tài khoản OCI khác thì sửa luôn `user`, `fingerprint` và `tenancy` trong file config đó.
+
+```bash
+# từ máy local
+scp ~/.oci/oci_api_key.pem VPS:/root/.oci/oci_api_key.pem
+ssh VPS 'chmod 600 /root/.oci/oci_api_key.pem'
+
+# trên VPS
+cd /var/www/oci-free-vm
+pm2 start ecosystem.config.js && pm2 save
+pm2 logs oci-free-vm       # xem log
+pm2 stop oci-free-vm       # dừng
+```
+
+Khi tạo xong VM hoặc đã có sẵn A1, script thoát với mã 0 và pm2 không chạy lại. Nếu script lỗi, pm2 chạy lại sau 60 giây. Nếu lỗi 10 lần liền, mỗi lần chưa chạy được quá 5 phút (ví dụ thiếu `.pem`), pm2 dừng hẳn. Sửa lỗi xong thì `pm2 restart oci-free-vm`.
+
+### Cập nhật code lên VPS
+
+```bash
+scp create_vm.py ecosystem.config.js VPS:/var/www/oci-free-vm/
+ssh VPS 'pm2 restart oci-free-vm'   # nếu đang chạy
+```
+
 ## Lưu ý
 
 - Gói Always Free chỉ cho tổng cộng **200 GB** dung lượng ổ đĩa (block storage, tính cả boot volume và backup). Boot volume 200 GB của VM này đã dùng hết hạn mức. Nếu tài khoản đang có ổ đĩa hoặc bản backup khác thì sẽ vượt hạn mức: tài khoản PAYG có thể bị tính phí, còn tài khoản Free có thể không tạo được VM. Muốn đổi dung lượng thì sửa `BOOT_GB` trong `create_vm.py`.

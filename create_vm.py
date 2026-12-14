@@ -3,7 +3,7 @@
 Reads ~/.oci/config (profile DEFAULT). Run:  python create_vm.py
 Idea from github.com/hitrov/oci-arm-host-capacity (archived), rewritten with the official `oci` SDK.
 """
-import os, sys, time, random
+import os, sys, time, random, urllib.request, urllib.parse
 import oci
 
 SHAPE = "VM.Standard.A1.Flex"
@@ -14,6 +14,7 @@ INTERVAL = int(os.getenv("INTERVAL", 60))          # seconds between attempts
 SSH_KEY_FILE = os.path.expanduser(os.getenv("SSH_KEY_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ssh_key_from_console.pub")))
 VCN_NAME = "vps-oracle-1996"
 BOOT_GB, BOOT_VPU = 200, 10  # Always Free cap: 200 GB total block storage
+TG_TOKEN, TG_CHAT = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
 
 cfg = oci.config.from_file()
 oci.config.validate_config(cfg)
@@ -23,8 +24,19 @@ net = oci.core.VirtualNetworkClient(cfg)
 idc = oci.identity.IdentityClient(cfg)
 
 
-def log(msg):
+def log(msg, tg=False):
     print(time.strftime("%H:%M:%S"), msg, flush=True)
+    if tg and TG_TOKEN and TG_CHAT:
+        try:
+            urllib.request.urlopen(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage", urllib.parse.urlencode(
+                {"chat_id": TG_CHAT, "text": f"[{NAME}] {msg}"}).encode(), timeout=10)
+        except Exception as e:  # never let Telegram break the retry loop
+            print("telegram failed:", e, flush=True)
+
+
+def die(msg):
+    log(msg, tg=True)
+    sys.exit(msg)
 
 
 def get_or_create_subnet():
@@ -32,7 +44,7 @@ def get_or_create_subnet():
     if vcns:
         vcn = vcns[0]
     else:
-        log("Creating VCN + internet gateway + public subnet")
+        log("Creating VCN + internet gateway + public subnet", tg=True)
         vcn = net.create_vcn(oci.core.models.CreateVcnDetails(
             compartment_id=tenancy, display_name=VCN_NAME, cidr_blocks=["10.0.0.0/16"])).data
         oci.wait_until(net, net.get_vcn(vcn.id), "lifecycle_state", "AVAILABLE")
@@ -58,7 +70,7 @@ def latest_ubuntu_image():
                                sort_by="TIMECREATED", sort_order="DESC").data
     imgs = [i for i in imgs if "24.04-Minimal-aarch64" in i.display_name]
     if not imgs:
-        sys.exit("No Ubuntu 24.04 Minimal aarch64 image found")
+        die("No Ubuntu 24.04 Minimal aarch64 image found")
     return imgs[0].id
 
 
@@ -69,7 +81,7 @@ def existing_a1():
 
 def main():
     if existing_a1():
-        log(f"An A1 instance already exists: {existing_a1()[0].display_name}. Nothing to do.")
+        log(f"An A1 instance already exists: {existing_a1()[0].display_name}. Nothing to do.", tg=True)
         return
     ad = idc.list_availability_domains(tenancy).data[0].name
     subnet_id = get_or_create_subnet()
@@ -83,7 +95,7 @@ def main():
             image_id=image_id, boot_volume_size_in_gbs=BOOT_GB, boot_volume_vpus_per_gb=BOOT_VPU),
         create_vnic_details=oci.core.models.CreateVnicDetails(subnet_id=subnet_id, assign_public_ip=True),
         metadata={"ssh_authorized_keys": ssh_key})
-    log(f"AD={ad} shape={SHAPE} {OCPUS} OCPU/{MEMORY_GB} GB, retry every {INTERVAL}s")
+    log(f"Started. AD={ad} shape={SHAPE} {OCPUS} OCPU/{MEMORY_GB} GB, retry every {INTERVAL}s", tg=True)
 
     attempt, wait = 0, INTERVAL
     while True:
@@ -92,24 +104,25 @@ def main():
             inst = compute.launch_instance(details).data
             break
         except oci.exceptions.ServiceError as e:
+            hourly = attempt % 60 == 1  # Telegram heartbeat: 1st attempt, then ~hourly
             if e.status == 429:
                 wait = min(wait * 2, 600)  # back off on rate limit
-                log(f"#{attempt} TooManyRequests, waiting {wait}s")
+                log(f"#{attempt} TooManyRequests, waiting {wait}s", tg=hourly)
             elif "capacity" in (e.message or "").lower():
                 wait = INTERVAL
-                log(f"#{attempt} Out of capacity")
+                log(f"#{attempt} Out of capacity", tg=hourly)
             elif e.status == 400 and "LimitExceeded" in (e.code or ""):
-                sys.exit(f"Free limit reached: {e.message}")
+                die(f"Free limit reached: {e.message}")
             else:
-                log(f"#{attempt} {e.status} {e.code}: {e.message}")
+                log(f"#{attempt} {e.status} {e.code}: {e.message}", tg=hourly)
                 wait = INTERVAL
         time.sleep(wait + random.randint(0, 10))
 
-    log(f"LAUNCHED {inst.display_name} {inst.id}, waiting for RUNNING...")
+    log(f"LAUNCHED {inst.display_name} {inst.id}, waiting for RUNNING...", tg=True)
     oci.wait_until(compute, compute.get_instance(inst.id), "lifecycle_state", "RUNNING", max_wait_seconds=900)
     vnic_id = compute.list_vnic_attachments(tenancy, instance_id=inst.id).data[0].vnic_id
     ip = net.get_vnic(vnic_id).data.public_ip
-    log(f"RUNNING. SSH: ssh ubuntu@{ip}")
+    log(f"RUNNING. SSH: ssh ubuntu@{ip}", tg=True)
 
 
 if __name__ == "__main__":
@@ -117,8 +130,9 @@ if __name__ == "__main__":
         try:
             main()
             break
-        except oci.exceptions.ServiceError as e:
-            if e.status not in (401, 429, 500, 503):
+        except Exception as e:
+            if getattr(e, "status", None) not in (401, 429, 500, 503):
+                log(f"Crashed: {e!r}", tg=True)
                 raise
             # 401 shows up intermittently right after a Free Tier -> PAYG upgrade
             log(f"setup {e.status} {e.code}, retrying in 60s")
