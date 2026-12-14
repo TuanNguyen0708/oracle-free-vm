@@ -138,17 +138,17 @@ cd /var/www/oci-free-vm
 python3 -m venv .venv && .venv/bin/pip install oci
 cp .env.example .env && chmod 600 .env    # rồi điền token
 # public key cho VM mới: ssh_key_from_console.pub (xem mục 3)
-# /root/.oci/config với key_file=/root/.oci/oci_api_key.pem (xem mục 2)
+# /root/.oci/config với key_file=/var/www/oci-free-vm/oci_api_key.pem (xem mục 2)
 ```
 
 ### Chạy
 
-Đặt API key vào đường dẫn `key_file` trong `/root/.oci/config`. Nếu `.pem` thuộc tài khoản OCI khác thì sửa luôn `user`, `fingerprint` và `tenancy` trong file config đó.
+Đặt API key (file `.pem`) ngay trong thư mục dự án, đúng tên `oci_api_key.pem`: `/var/www/oci-free-vm/oci_api_key.pem`. Đường dẫn này khớp với `key_file` trong `/root/.oci/config`. File `.gitignore` đã bỏ qua `*.pem`, nên file này không bị commit. Nếu `.pem` thuộc tài khoản OCI khác thì sửa luôn `user`, `fingerprint` và `tenancy` trong file config đó.
 
 ```bash
 # từ máy local
-scp ~/.oci/oci_api_key.pem VPS:/root/.oci/oci_api_key.pem
-ssh VPS 'chmod 600 /root/.oci/oci_api_key.pem'
+scp ~/.oci/oci_api_key.pem VPS:/var/www/oci-free-vm/oci_api_key.pem
+ssh VPS 'chmod 600 /var/www/oci-free-vm/oci_api_key.pem'
 
 # trên VPS
 cd /var/www/oci-free-vm
