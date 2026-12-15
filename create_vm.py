@@ -25,13 +25,35 @@ idc = oci.identity.IdentityClient(cfg)
 
 
 def log(msg, tg=False):
-    print(time.strftime("%H:%M:%S"), msg, flush=True)
-    if tg and TG_TOKEN and TG_CHAT:
+    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    formatted_msg = f"[{timestamp}] [{NAME}] {msg}"
+
+    # Console
+    print(formatted_msg, flush=True)
+
+    # Telegram: send ALL logs, ignore tg flag
+    if TG_TOKEN and TG_CHAT:
         try:
-            urllib.request.urlopen(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage", urllib.parse.urlencode(
-                {"chat_id": TG_CHAT, "text": f"[{NAME}] {msg}"}).encode(), timeout=10)
-        except Exception as e:  # never let Telegram break the retry loop
-            print("telegram failed:", e, flush=True)
+            payload = urllib.parse.urlencode({
+                "chat_id": TG_CHAT,
+                "text": formatted_msg
+            }).encode()
+
+            req = urllib.request.Request(
+                f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+                data=payload,
+                method="POST"
+            )
+
+            with urllib.request.urlopen(req, timeout=10) as response:
+                response.read()
+
+        except Exception as e:
+            print(
+                f"[{timestamp}] [Telegram Error] {e}",
+                flush=True
+            )
+
 
 
 def die(msg):
